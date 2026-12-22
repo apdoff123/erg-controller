@@ -434,7 +434,7 @@ $('btnStart').onclick = async () => {
   try { S.wake = await navigator.wakeLock?.request('screen'); } catch (e) {}
   beep.ctx || beep(1, 1);
   $('btErr').textContent = '';
-  S.rideName = $('preset').value + ' (ERG)'; S.uploaded = null; S.dist = 0; S.vS = 0;
+  S.rideName = $('preset').value + ' (ERG)'; S.uploaded = null; S.dist = 0; S.vS = 0; tick._ls = null;
   S.running = true; S.paused = false; S.idx = 0; S.offset = 0; S.samples = []; S.startTime = new Date();
   S.stepStart = now(); S.elapsed = 0; S.lastTarget = null; S.cdKey = null;
   $('pOff').textContent = 'offset 0 W';
@@ -464,10 +464,12 @@ function tick(){
     sendTarget(false);
     // 1 Hz sampling
     if (!tick._ls || t - tick._ls >= 1) {
+      // real seconds since the last sample (a throttled background tab can be slow); capped so a pause can't add distance
+      const dt = tick._ls ? Math.min(t - tick._ls, 5) : 1;
       tick._ls = t;
-      // smooth power a little (a bike has inertia), then integrate speed into distance
-      S.vS = (S.vS || 0) + (powerToSpeed(S.live.p || 0) - (S.vS || 0)) * 0.25;
-      S.dist = (S.dist || 0) + S.vS;
+      // smooth power a little (a bike has inertia), then integrate speed into distance using the real elapsed time
+      S.vS = (S.vS || 0) + (powerToSpeed(S.live.p || 0) - (S.vS || 0)) * (1 - Math.pow(0.75, dt));
+      S.dist = (S.dist || 0) + S.vS * dt;
       S.samples.push({t: new Date(), p: S.live.p, c: S.live.c, h: S.live.h, d: S.dist, v: S.vS});
     }
   }
@@ -519,7 +521,7 @@ $('btnDiscard').onclick = () => {
 $('btnPause').onclick = () => {
   if (!S.running) return;
   if (!S.paused) { S.paused = true; S.pausedAt = now(); if (S.trainer && S.ctl) setTargetPower(0); }
-  else { S.stepStart += now() - S.pausedAt; S.paused = false; tick._last = now(); sendTarget(true); }
+  else { S.stepStart += now() - S.pausedAt; S.paused = false; tick._last = now(); tick._ls = null; sendTarget(true); }
   updButtons();
 };
 $('btnSkip').onclick = () => {
