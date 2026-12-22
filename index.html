@@ -436,7 +436,7 @@ $('btnStart').onclick = async () => {
   $('btErr').textContent = '';
   S.rideName = $('preset').value + ' (ERG)'; S.uploaded = null; S.dist = 0; S.vS = 0;
   S.running = true; S.paused = false; S.idx = 0; S.offset = 0; S.samples = []; S.startTime = new Date();
-  S.stepStart = now(); S.elapsed = 0; S.lastTarget = null;
+  S.stepStart = now(); S.elapsed = 0; S.lastTarget = null; S.cdKey = null;
   $('pOff').textContent = 'offset 0 W';
   if (S.trainer && S.ctl) { await takeControl(); }
   sendTarget(true); beep(1000, 250);
@@ -455,9 +455,12 @@ function tick(){
     let guard = 0;
     while (S.idx < S.steps.length && stepElapsed() >= S.steps[S.idx].dur && guard++ < 50) {
       S.stepStart += S.steps[S.idx].dur; S.idx++;
-      if (S.idx < S.steps.length) beep(S.steps[S.idx].watts > S.steps[S.idx-1].watts ? 1000 : 600, 250);
+      if (S.idx < S.steps.length) beep(1320, 350);   // higher "go" tone on the change
     }
     if (S.idx >= S.steps.length) { finish(); return; }
+    // countdown: short beeps at 4, 3, 2, 1 seconds before the step changes
+    { const cs = S.steps[S.idx], n = Math.ceil(cs.dur - stepElapsed()), key = S.idx * 10 + n;
+      if (cs.dur >= 8 && n >= 1 && n <= 4 && key !== S.cdKey) { S.cdKey = key; beep(660, 90); } }
     sendTarget(false);
     // 1 Hz sampling
     if (!tick._ls || t - tick._ls >= 1) {
