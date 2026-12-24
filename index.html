@@ -92,6 +92,7 @@
   <div class="card">
     <canvas id="cv" width="900" height="110"></canvas>
     <div class="step" style="margin-top:8px">
+      <div class="nm" id="wkName" style="font-size:1.25em;font-weight:700;margin-bottom:2px"></div>
       <div class="nm" id="stName">No workout loaded</div>
       <div class="cd" id="stCd">0:00</div>
       <div class="tg" id="stTg">target — W</div>
@@ -222,11 +223,15 @@ const fmt = s => { s = Math.max(0, Math.round(s)); return `${Math.floor(s/60)}:$
 
 /* ---------- UI setup ---------- */
 Object.keys(PRESETS).forEach(k => { const o = document.createElement('option'); o.textContent = k; $('preset').appendChild(o); });
+{ const d = new Date().getDay(), names = Object.keys(PRESETS);   // Mon/Tue thresh, Wed/Thu tempo, Fri-Sun zone 2
+  $('preset').value = names[[2,0,0,1,1,2,2][d]] || names[0]; }
 $('wtext').value = PRESETS[$('preset').value];
-$('preset').onchange = () => { $('wtext').value = PRESETS[$('preset').value]; load(); };
+function showWk(){ $('wkName').textContent = $('preset').value; }
+$('preset').onchange = () => { $('wtext').value = PRESETS[$('preset').value]; showWk(); load(); };
 $('btnLoad').onclick = load;
 $('ftp').onchange = load;
 function load(){
+  showWk();
   if (S.running) return;
   const r = parseWorkout($('wtext').value, +$('ftp').value || 247);
   $('parseErr').textContent = r.errors.join('\n');
@@ -350,7 +355,7 @@ $('btnTrainer').onclick = async () => {
       const d = parseBike(e.target.value);
       if (d.pow != null) S.live.p = d.pow;
       if (d.cad != null) S.live.c = Math.round(d.cad);
-      if (d.hr != null && !S.hrDev) S.live.h = d.hr;
+      if (d.hr > 0 && !S.hrDev) { S.live.h = d.hr; S.hrT = now(); }
     });
     await S.bikeChar.startNotifications();
     try {
@@ -368,19 +373,31 @@ $('btnTrainer').onclick = async () => {
   } catch (e) { $('btErr').textContent = e.message; }
 };
 
+async function hrAttach(dev){
+  const server = await dev.gatt.connect();
+  const ch = await (await server.getPrimaryService(HRS)).getCharacteristic(HRM);
+  ch.addEventListener('characteristicvaluechanged', e => {
+    const v = e.target.value, bpm = (v.getUint8(0) & 1) ? v.getUint16(1, true) : v.getUint8(1);
+    if (bpm > 0) { S.live.h = bpm; S.hrT = now(); }   // a 0 means no contact: treat as missing
+  });
+  await ch.startNotifications();
+  S.hrDev = dev; setPill('pHR', 'hr: ' + (dev.name || 'connected'), true);
+}
+
 $('btnHR').onclick = async () => {
   $('btErr').textContent = '';
   if (!navigator.bluetooth) { $('btErr').textContent = 'Web Bluetooth is not available here.'; return; }
   try {
     const dev = await navigator.bluetooth.requestDevice({filters: [{services: [HRS]}]});
-    const server = await dev.gatt.connect();
-    const ch = await (await server.getPrimaryService(HRS)).getCharacteristic(HRM);
-    ch.addEventListener('characteristicvaluechanged', e => {
-      const v = e.target.value; S.live.h = (v.getUint8(0) & 1) ? v.getUint16(1, true) : v.getUint8(1);
+    await hrAttach(dev);
+    dev.addEventListener('gattserverdisconnected', async () => {
+      S.hrDev = null; setPill('pHR','hr: reconnecting…',false);
+      for (let i = 0; i < 30 && !S.hrDev; i++) {          // keep trying for about a minute
+        await new Promise(r => setTimeout(r, 2000));
+        try { await hrAttach(dev); } catch (e) {}
+      }
+      if (!S.hrDev) setPill('pHR','hr: lost',false);
     });
-    await ch.startNotifications();
-    S.hrDev = dev; setPill('pHR', 'hr: ' + (dev.name || 'connected'), true);
-    dev.addEventListener('gattserverdisconnected', () => { S.hrDev = null; setPill('pHR','hr: lost',false); });
   } catch (e) { $('btErr').textContent = e.message; }
 };
 
@@ -470,7 +487,8 @@ function tick(){
       // smooth power a little (a bike has inertia), then integrate speed into distance using the real elapsed time
       S.vS = (S.vS || 0) + (powerToSpeed(S.live.p || 0) - (S.vS || 0)) * (1 - Math.pow(0.75, dt));
       S.dist = (S.dist || 0) + S.vS * dt;
-      S.samples.push({t: new Date(), p: S.live.p, c: S.live.c, h: S.live.h, d: S.dist, v: S.vS});
+      const hOK = S.live.h > 0 && S.hrT && now() - S.hrT < 5;   // hold a good value through short Bluetooth gaps, then leave it blank
+      S.samples.push({t: new Date(), p: S.live.p, c: S.live.c, h: hOK ? S.live.h : null, d: S.dist, v: S.vS});
     }
   }
   tick._last = t;
@@ -488,7 +506,7 @@ function render(){
   $('vTgt').textContent = curTarget();
   $('vPow').textContent = S.live.p ?? '--';
   $('vCad').textContent = S.live.c ?? '--';
-  $('vHr').textContent = S.live.h ?? '--';
+  $('vHr').textContent = (S.live.h > 0 && S.hrT && now() - S.hrT < 5) ? S.live.h : '--';
   const ps = S.samples.map(x => x.p).filter(x => x != null);
   const avg = ps.length ? Math.round(ps.reduce((a,b)=>a+b,0)/ps.length) : '—';
   $('stat').textContent = `Elapsed ${fmt(S.elapsed)} · avg ${avg} W`;
